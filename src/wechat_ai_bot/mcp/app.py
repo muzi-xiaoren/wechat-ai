@@ -26,6 +26,7 @@ from typing import Any, Callable, Optional
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ImageContent, TextContent
 from wechat_ai_bot.clients.mqtt_client import MQTTClient
+from wechat_ai_bot.mcp.bridge import register_bridge_routes
 from wechat_ai_bot.mcp.debug import add_media_base64, build_debug_status, register_debug_routes
 from wechat_ai_bot.mcp.dispatchers import (
     MqttCommandDispatcher,
@@ -308,6 +309,7 @@ def create_app(user_info: UserInfo, config: dict, bot: Any = None) -> FastMCP:
 
     if bot is not None and _get_nested_config(config, "debug.enabled", True):
         register_debug_routes(mcp, bot, config)
+        register_bridge_routes(mcp, bot, config)
 
     # --- Tool Functions ---
 
