@@ -197,6 +197,8 @@ class QueueCommandDispatcher:
             return SendFileAction(
                 target_username=value("target_username", "username"),
                 file_path=value("file_path", "path", "file_url", "url"),
+                file_paths=[str(item) for item in action_data.get("file_paths") or []],
+                merge_display=bool(action_data.get("merge_display")),
                 target=target,
                 is_chatroom=bool(
                     action_data.get("is_chatroom")

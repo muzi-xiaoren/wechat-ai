@@ -1,3 +1,4 @@
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,7 +9,10 @@ from wechat_ai_bot.rpa.action_handlers.base_handler import (
     RPAAction,
     RPAActionType,
 )
-from wechat_ai_bot.utils.helpers import copy_file_to_clipboard
+from wechat_ai_bot.utils.helpers import copy_file_to_clipboard, copy_files_to_clipboard
+
+MERGE_LABEL = "发送后合并展示照片"
+MIN_MERGED_IMAGES = 3
 
 
 @dataclass
@@ -16,21 +20,58 @@ class SendFileAction(RPAAction):
     file_path: str = field(default="")
     target: str = field(default="")
     is_chatroom: bool = field(default=False)
+    # Several files go out in one compose, in this order. file_path is then ignored.
+    file_paths: list[str] = field(default_factory=list)
+    # Tick 「发送后合并展示照片」 so WeChat shows the images as one set.
+    merge_display: bool = field(default=False)
 
     def __post_init__(self):
         self.action_type = RPAActionType.SEND_FILE
         self.is_send_message = True
 
+    @property
+    def paths(self) -> list[str]:
+        return list(self.file_paths) or [self.file_path]
+
 
 class SendFileHandler(BaseActionHandler):
-    """Send a local file by pasting a file URI into the current WeChat chat."""
+    """Send local files by pasting file URIs into the current WeChat chat."""
+
+    def _tick_merge(self) -> bool:
+        """Click the checkbox left of the merge label. False when it is not on screen.
+
+        Only the strip between the message list and the send button is read, so chat
+        text that mentions the label cannot be taken for the control.
+        """
+        region = self.window_manager.get_message_region()
+        geometry = self.window_manager.refresh_window_geometry()
+        if not region or not geometry:
+            return False
+        top = region[1] + region[3]
+        height = geometry["y"] + geometry["height"] - top
+        if height <= 0:
+            return False
+        shot = self.image_processor.take_screenshot(region=[region[0], top, region[2], height])
+        items = self.ocr_processor.process_image(image=shot) if shot is not None else []
+        for item in items:
+            label = re.sub(r"[^\u4e00-\u9fff]", "", str(item.get("label", "")))
+            box = item.get("pixel_bbox")
+            # OCR may read the checkbox itself as one more character.
+            if box and label.endswith(MERGE_LABEL) and len(label) <= len(MERGE_LABEL) + 1:
+                x1, y1, x2, y2 = box
+                pyautogui.click(region[0] + int((x1 + x2) / 2), top + int((y1 + y2) / 2))
+                time.sleep(max(0.3, self.controller.window_manager.action_delay))
+                return True
+        self.logger.warning("Merge checkbox not found among %d OCR labels", len(items))
+        return False
 
     def execute(self, action: SendFileAction) -> bool:
         try:
-            path = Path(action.file_path).expanduser()
-            if not path.exists() or not path.is_file():
-                self.logger.error("File does not exist: %s", action.file_path)
-                return False
+            paths = [Path(item).expanduser() for item in action.paths]
+            for path in paths:
+                if not path.exists() or not path.is_file():
+                    self.logger.error("File does not exist: %s", path)
+                    return False
             if not action.target:
                 self.logger.error("SendFileAction target is empty")
                 return False
@@ -38,12 +79,17 @@ class SendFileHandler(BaseActionHandler):
                 return False
             if not self.controller.message_sender.clear_input_box():
                 return False
-            if not copy_file_to_clipboard(str(path)):
-                self.logger.error("Failed to copy file to clipboard: %s", path)
+            copied = (copy_file_to_clipboard(str(paths[0])) if len(paths) == 1
+                      else copy_files_to_clipboard([str(path) for path in paths]))
+            if not copied:
+                self.logger.error("Failed to copy %d file(s) to clipboard", len(paths))
                 return False
             time.sleep(self.controller.window_manager.action_delay)
             pyautogui.hotkey("ctrl", "v")
             time.sleep(max(1.0, self.controller.window_manager.action_delay))
+            if action.merge_display and len(paths) >= MIN_MERGED_IMAGES:
+                # Not an error: the images still go out, only not as one set.
+                action.execution_result["merged"] = self._tick_merge()
             return self.ui_helper.click_send_button()
         finally:
             self._cleanup()

@@ -98,7 +98,12 @@ def save_clipboard_image_to_temp(filename: str = None) -> Optional[str]:
 
 def copy_file_to_clipboard(file_path: str) -> bool:
     """Copy a file to clipboard as URI list (for file paste operations)."""
-    file_uri = Path(file_path).absolute().as_uri()
+    return copy_files_to_clipboard([file_path])
+
+
+def copy_files_to_clipboard(file_paths: list[str]) -> bool:
+    """Copy one or more files, in order, as a single URI list."""
+    file_uri = "\r\n".join(Path(path).absolute().as_uri() for path in file_paths)
     try:
         subprocess.run(
             ["xclip", "-selection", "clipboard", "-t", "text/uri-list", "-i"],

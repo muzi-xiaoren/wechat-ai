@@ -52,6 +52,8 @@ class RPAAction:
     action_id: str = field(default_factory=lambda: uuid4().hex, init=False)
     target_username: str = field(default="", kw_only=True)
     execution_result: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+    # Set once a send is prepared, so an unconfirmed one can be checked again later.
+    verifier: Any = field(default=None, init=False, repr=False, compare=False)
     result_queue: Queue | None = field(
         default=None,
         repr=False,

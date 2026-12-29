@@ -64,10 +64,11 @@ class SendVerifier:
         if not self.sender:
             raise SendVerificationError("Cannot identify the sending account; send was not attempted")
         self.username = self._resolve_target(action)
-        self.file_md5 = ""
+        self.file_md5s = []
         if action.action_type == RPAActionType.SEND_FILE:
-            with Path(action.file_path).expanduser().open("rb") as stream:
-                self.file_md5 = hashlib.file_digest(stream, "md5").hexdigest()
+            for item in action.paths:
+                with Path(item).expanduser().open("rb") as stream:
+                    self.file_md5s.append(hashlib.file_digest(stream, "md5").hexdigest())
         rows = self._rows()
         self.watermarks = {}
         for row in rows:
@@ -101,39 +102,61 @@ class SendVerifier:
     def verify(self, action):
         deadline = time.monotonic() + self.timeout
         while True:
-            matches = []
-            for row in self._rows():
-                path, local_id = self._identity(row)
-                if local_id <= self.watermarks.get(path, 0):
-                    continue
-                if float(row[5] or 0) < int(self.started_at):
-                    continue
-                # Pending/failed sends may already have a local row. Require a
-                # server ID as well as content before reporting success.
-                if int(row[1] or 0) <= 0:
-                    continue
-                sender = self.db.get_contact_by_sender_id(row[4], row[17])
-                if not sender or sender.username != self.sender:
-                    continue
-                if self._matches(action, row):
-                    matches.append({
-                        "verified": True,
-                        "verification": "database",
-                        "recipient_username": self.username,
-                        "local_id": local_id,
-                        "server_id": str(row[1]),
-                    })
-            if matches:
-                if action.action_type == RPAActionType.SEND_VOICE:
-                    if len(matches) != 1:
-                        raise SendVerificationError("Multiple matching voice messages; delivery is ambiguous")
-                    matches[0].update(verification="database_voice_metadata", audio_content_verified=False)
-                return matches[0]
+            result = self.check(action)
+            if result:
+                return result
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise SendVerificationError("No matching new sent message found before verification timeout")
             # Only the read is polled. The UI send is never retried.
             time.sleep(min(self.poll_interval, remaining))
+
+    def check(self, action):
+        """One read. The confirmation, or None while there is none.
+
+        Also usable after verify() timed out: a large upload is acknowledged late.
+        """
+        matches = []
+        waiting = list(self.file_md5s)
+        # Oldest first, so several files are reported in the order they were sent.
+        for row in sorted(self._rows(), key=lambda item: item[3] or 0):
+            path, local_id = self._identity(row)
+            if local_id <= self.watermarks.get(path, 0):
+                continue
+            if float(row[5] or 0) < int(self.started_at):
+                continue
+            # Pending/failed sends may already have a local row. Require a
+            # server ID as well as content before reporting success.
+            if int(row[1] or 0) <= 0:
+                continue
+            sender = self.db.get_contact_by_sender_id(row[4], row[17])
+            if not sender or sender.username != self.sender:
+                continue
+            if action.action_type == RPAActionType.SEND_FILE:
+                found = next((item for item in waiting if item in self._file_hashes(row)), None)
+                if found is None:
+                    continue
+                waiting.remove(found)
+            elif not self._matches(action, row):
+                continue
+            matches.append({
+                "verified": True,
+                "verification": "database",
+                "recipient_username": self.username,
+                "local_id": local_id,
+                "server_id": str(row[1]),
+            })
+        if not matches or waiting:
+            return None
+        if action.action_type == RPAActionType.SEND_VOICE:
+            if len(matches) != 1:
+                raise SendVerificationError("Multiple matching voice messages; delivery is ambiguous")
+            matches[0].update(verification="database_voice_metadata", audio_content_verified=False)
+        # Text: the newest match, as when rows were read newest first.
+        result = dict(matches[-1] if not self.file_md5s else matches[0])
+        if len(self.file_md5s) > 1:
+            result["server_ids"] = [item["server_id"] for item in matches]
+        return result
 
     def _matches(self, action, row):
         text = chat_message_text(
@@ -171,14 +194,23 @@ class SendVerifier:
                     return False
                 text = text[match.end():]
             return text.replace("\r\n", "\n") == action.content.replace("\r\n", "\n")
-        if row[2] not in (MessageType.Image, MessageType.File, MessageType.FileWait):
-            return False
+        return False
+
+    def _file_hashes(self, row):
+        """Content hashes WeChat recorded for a sent image, video, sticker or file."""
+        kinds = {MessageType.Image: "img", MessageType.Video: "videomsg", MessageType.Emoji: "emoji"}
+        if row[2] not in (*kinds, MessageType.File, MessageType.FileWait):
+            return set()
+        text = chat_message_text(
+            row[12], row[15], chat_username=self.username, sender_username=self.sender,
+        )
         try:
             root = ElementTree.fromstring(text)
         except ElementTree.ParseError:
-            return False
-        if row[2] == MessageType.Image:
-            hashes = [node.get("md5", "") for node in root.iter("img")]
+            return set()
+        if row[2] in kinds:
+            # A re-encoded video may carry the original hash in rawmd5 instead of md5.
+            hashes = [node.get(name, "") for node in root.iter(kinds[row[2]]) for name in ("md5", "rawmd5")]
         else:
             hashes = [
                 node.text or ""
@@ -197,4 +229,4 @@ class SendVerifier:
                     for tag in ("md5", "filemd5")
                     for node in appmsg.findall(tag)
                 ]
-        return self.file_md5 in {value.strip().lower() for value in hashes}
+        return {value.strip().lower() for value in hashes if value.strip()}
