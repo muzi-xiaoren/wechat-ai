@@ -104,3 +104,21 @@ def test_two_images_do_not_look_for_the_box(monkeypatch, files):
     action = SendFileAction(target="Alice", file_paths=files[:2], merge_display=True)
     work.execute(action)
     assert "merged" not in action.execution_result
+
+
+def test_ninety_nine_images_get_more_time_and_rows(db, files):  # noqa: F811
+    one, _ = prepared(db, SendFileAction(target="Alice", file_path=files[0]))
+    many, _ = prepared(db, SendFileAction(target="Alice", file_paths=[files[0]] * 99))
+    assert (one.extra_wait, one.row_count) == (0, 100)
+    assert many.extra_wait >= 290 and many.row_count >= 200
+    assert db.get_messages_by_username.call_args.kwargs["count"] == many.row_count
+
+
+def test_a_late_merge_box_is_found_for_many_images(monkeypatch, files):
+    work, click = handler(monkeypatch, [])
+    box = [{"label": MERGE_LABEL, "pixel_bbox": [400, 100, 500, 120]}]
+    work.ocr_processor.process_image.side_effect = [[], [], box]
+    action = SendFileAction(target="Alice", file_paths=files * 33, merge_display=True)
+    assert work.execute(action)
+    click.assert_called_once()
+    assert action.execution_result["merged"] is True

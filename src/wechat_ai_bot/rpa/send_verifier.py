@@ -69,6 +69,10 @@ class SendVerifier:
             for item in action.paths:
                 with Path(item).expanduser().open("rb") as stream:
                     self.file_md5s.append(hashlib.file_digest(stream, "md5").hexdigest())
+        # Many files take longer to upload, and other people may write in between.
+        extra = max(0, len(self.file_md5s) - 1)
+        self.extra_wait = 3.0 * extra
+        self.row_count = 100 + 2 * extra
         rows = self._rows()
         self.watermarks = {}
         for row in rows:
@@ -92,7 +96,7 @@ class SendVerifier:
         if not self.db.is_available:
             raise SendVerificationError("Database unavailable during send verification")
         return self.db.get_messages_by_username(
-            self.username, count=100, order="desc", refresh_if_missing=True,
+            self.username, count=self.row_count, order="desc", refresh_if_missing=True,
         )
 
     @staticmethod
@@ -100,7 +104,7 @@ class SendVerifier:
         return str(row[17]), int(row[0])
 
     def verify(self, action):
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + self.timeout + self.extra_wait
         while True:
             result = self.check(action)
             if result:

@@ -41,7 +41,8 @@ UPLOAD_ROOT = Path("/config/bridge-uploads")
 UPLOAD_LIMIT = 512 * 1024 * 1024
 UPLOAD_KEEP_SECONDS = 24 * 3600
 ACTIONS_KEPT = 300
-MAX_FILES = 9
+MAX_FILES = 99  # what the phone app lets one pick; the desktop client's own limit is not documented
+MAX_WAIT = 900.0
 
 
 class BridgeError(Exception):
@@ -176,7 +177,7 @@ class Bridge:
         kind = str(body.get("kind") or "")
         username = str(body.get("username") or "")
         try:
-            wait = max(0.0, min(float(body.get("wait", 20)), 120.0))
+            wait = max(0.0, min(float(body.get("wait", 20)), MAX_WAIT))
         except (TypeError, ValueError):
             raise BridgeError("invalid_wait") from None
         dispatcher = QueueCommandDispatcher(self.bot, getattr(self.bot, "user_info", None))

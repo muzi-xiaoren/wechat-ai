@@ -65,6 +65,14 @@ class SendFileHandler(BaseActionHandler):
         self.logger.warning("Merge checkbox not found among %d OCR labels", len(items))
         return False
 
+    def _tick_merge_again(self, count: int) -> bool:
+        """The checkbox appears late when many images were pasted."""
+        for _ in range(min(5, count // 10)):
+            time.sleep(2.0)
+            if self._tick_merge():
+                return True
+        return False
+
     def execute(self, action: SendFileAction) -> bool:
         try:
             paths = [Path(item).expanduser() for item in action.paths]
@@ -86,10 +94,10 @@ class SendFileHandler(BaseActionHandler):
                 return False
             time.sleep(self.controller.window_manager.action_delay)
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(max(1.0, self.controller.window_manager.action_delay))
+            time.sleep(max(1.0, 0.05 * len(paths), self.controller.window_manager.action_delay))
             if action.merge_display and len(paths) >= MIN_MERGED_IMAGES:
                 # Not an error: the images still go out, only not as one set.
-                action.execution_result["merged"] = self._tick_merge()
+                action.execution_result["merged"] = self._tick_merge() or self._tick_merge_again(len(paths))
             return self.ui_helper.click_send_button()
         finally:
             self._cleanup()
