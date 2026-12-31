@@ -644,13 +644,16 @@ class XFCEWindowManager:
                 geom = self._resize_wechat_window(wid, w, h)
                 self._clear_session_cache()
                 needs_relayout = True
+                in_front = False
             else:
+                in_front = _run("xdotool", "getactivewindow").stdout.strip() == str(wid)
                 _run("xdotool", "windowraise", wid)
                 _run("xdotool", "windowactivate", wid)
 
             if needs_relayout:
                 self._invalidate_layout()
-            time.sleep(self.window_show_delay)
+            # A window that already is in front needs no time to appear.
+            time.sleep(0.1 if in_front and not needs_relayout else self.window_show_delay)
             self.actual_window_geometry = geom or {}
             self.window_id = wid
             if not self._geometry_matches_target(geom, w, h):
@@ -1283,10 +1286,10 @@ class XFCEWindowManager:
         return True
 
     def _search(self, target: str) -> bool:
-        time.sleep(self.action_delay); _xdotool("key", "ctrl+f")
-        time.sleep(self.action_delay)
+        _xdotool("key", "ctrl+f")
+        time.sleep(self.action_delay)  # the search field takes the focus
         if not set_clipboard_text(target): return False
-        time.sleep(self.action_delay); _xdotool("key", "ctrl+v")
+        _xdotool("key", "ctrl+v")
         return True
 
     def _switch_by_return(self, target: str) -> bool:

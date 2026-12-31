@@ -52,7 +52,7 @@ class SendVerifier:
     If WeChat transforms the media and no matching hash is available, fail closed.
     """
 
-    def __init__(self, db, *, timeout=10.0, poll_interval=0.5):
+    def __init__(self, db, *, timeout=10.0, poll_interval=0.2):
         self.db = db
         self.timeout = timeout
         self.poll_interval = poll_interval

@@ -120,9 +120,24 @@ class SendTextMessageHandler(BaseActionHandler):
             return False
         # Leftover draft text would end up combined with the quoted reply.
         self.controller.message_sender.clear_input_box()
-        point = self._find_quote_row(region, text)
-        if point is not None and self._quote_at(*point):
-            return True
+        point, listed = self._find_quote_row(region, text)
+        for _ in range(3):
+            if point is None:
+                break
+            quoted = self._quote_at(*point, still_there=lambda: self._find_quote_row(region, text)[0] == point)
+            if quoted is not None:
+                if quoted:
+                    return True
+                break
+            # New messages moved the row before the click, so the menu may belong to another one.
+            self.logger.info("The quote target moved; looking for it again")
+            point, listed = self._find_quote_row(region, text)
+        else:
+            return False
+        if point is None and listed:
+            # The list is complete, so searching the screenshot would only take time.
+            self.logger.info("Quote target is not in the visible messages; sending without a quote")
+            return False
         box = self._find_quote_bubble(region, text)
         if box is None:
             self.logger.info("Quote target is not visible; sending without a quote")
@@ -131,7 +146,7 @@ class SendTextMessageHandler(BaseActionHandler):
         return self._quote_at(left + int((box[0] + box[2]) / 2), top + int((box[1] + box[3]) / 2))
 
     def _find_quote_row(self, region, text):
-        """Where to right-click the newest incoming message with this text, from WeChat's message list.
+        """Where to right-click the newest message with this text, and whether WeChat listed its messages.
 
         A row spans the whole chat width, so the point is the start of an incoming
         bubble. On an outgoing row nothing is there, no menu opens, and the
@@ -140,21 +155,27 @@ class SendTextMessageHandler(BaseActionHandler):
         reader = getattr(self.window_manager, "accessibility", None)
         probes = _quote_probes(text)
         if reader is None or not probes:
-            return None
+            return None, False
+        listed = False
         for row in sorted(reader.labels(region), key=lambda item: -item["pixel_bbox"][1]):
             x1, y1, x2, y2 = row["pixel_bbox"]
             # A quoting message shows the quoted text on its following lines.
             shown = _comparable(str(row["label"]).split("\n引用 ")[0])
             if x1 > 2 or x2 - x1 < region[2] - 4 or y2 - y1 < 40:
                 continue
+            listed = True
             if any(shown[:QUOTE_TARGET_MAX_CHARS] == probe for probe in probes):
-                return region[0] + 76, region[1] + y1 + min(46, int((y2 - y1) * 0.58))
-        return None
+                return (region[0] + 76, region[1] + y1 + min(46, int((y2 - y1) * 0.58))), True
+        return None, listed
 
-    def _quote_at(self, center_x: int, center_y: int) -> bool:
+    def _quote_at(self, center_x: int, center_y: int, still_there=None) -> Optional[bool]:
+        """Quote the message at this point; None when it is no longer there once the menu is open."""
         mouse.moveTo(center_x, center_y)
         mouse.click(center_x, center_y, button="right")
         time.sleep(0.4)
+        if still_there is not None and not still_there():
+            self.window_manager.activate_input_box()  # closes the menu
+            return None
         if not self._click_quote_menu():
             self.logger.info("Quote menu item not found; sending without a quote")
             # Closes the context menu without sending or hiding the client.

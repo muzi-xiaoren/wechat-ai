@@ -4,6 +4,7 @@ import time
 from typing import Any, Tuple
 
 import wechat_ai_bot.utils.mouse as pyautogui
+from wechat_ai_bot.rpa.accessibility import label_sources
 from wechat_ai_bot.rpa.linux_window_manager import WindowTypeEnum
 from wechat_ai_bot.utils.helpers import get_center_point
 from wechat_ai_bot.utils.mouse import human_like_mouse_move
@@ -32,13 +33,12 @@ class WindowOperationsMixin:
 
     def _find_and_click_menu_item_in_region(self, menu_text: str, region: Tuple[int, int, int, int]) -> bool:
         try:
-            results = self.ocr_processor.process_image(
-                image=self.controller.image_processor.take_screenshot(
-                    region=region,
-                    save_path="/config/runtime_images/menu.png",
-                )
+            shot = self.controller.image_processor.take_screenshot(
+                region=region,
+                save_path="/config/runtime_images/menu.png",
             )
-            for result in results:
+            sources = label_sources(self.controller.window_manager, self.ocr_processor, shot, region, popup=True)
+            for result in (result for results in sources for result in results):
                 if result.get("label") != menu_text:
                     continue
                 center = get_center_point(result.get("pixel_bbox"))

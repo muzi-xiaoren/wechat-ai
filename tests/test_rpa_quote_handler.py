@@ -3,6 +3,7 @@
 import logging
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -67,12 +68,36 @@ class QuoteTargetTests(unittest.TestCase):
                 row("好的\n引用 某人 的消息 : 你好呀", 300, 107), row("你好呀吗", 420), row("你好呀", 520, left=20, width=90)]
         handler.window_manager = SimpleNamespace(accessibility=SimpleNamespace(labels=lambda region: rows))
         region = (301, 81, 704, 1598)
-        self.assertEqual(handler._find_quote_row(region, "你好呀"), (377, 81 + 58 + 46))
-        self.assertEqual(handler._find_quote_row(region, "@Nemu\u2005你好呀"), (377, 81 + 200 + 46))
-        self.assertEqual(handler._find_quote_row(region, "好的"), (377, 81 + 300 + 46))
-        self.assertIsNone(handler._find_quote_row(region, "没有这句"))
+        self.assertEqual(handler._find_quote_row(region, "你好呀"), ((377, 81 + 58 + 46), True))
+        self.assertEqual(handler._find_quote_row(region, "@Nemu\u2005你好呀"), ((377, 81 + 200 + 46), True))
+        self.assertEqual(handler._find_quote_row(region, "好的"), ((377, 81 + 300 + 46), True))
+        self.assertEqual(handler._find_quote_row(region, "没有这句"), (None, True))
         handler.window_manager = SimpleNamespace()
-        self.assertIsNone(handler._find_quote_row(region, "你好呀"))
+        self.assertEqual(handler._find_quote_row(region, "你好呀"), (None, False))
+
+    def test_a_row_that_moves_before_the_click_is_looked_up_again(self):
+        def quote(positions):
+            handler = object.__new__(SendTextMessageHandler)
+            handler.logger = logging.getLogger("test")
+            menus, closed = [], []
+            handler.controller = SimpleNamespace(message_sender=SimpleNamespace(clear_input_box=lambda: True))
+            handler.window_manager = SimpleNamespace(
+                get_message_region=lambda: (301, 81, 704, 1598), activate_input_box=lambda: closed.append(1),
+            )
+            found = iter(positions)
+            handler._find_quote_row = lambda region, text: (next(found), True)
+            handler._click_quote_menu = lambda: menus.append(1) or True
+            module = "wechat_ai_bot.rpa.action_handlers.send_text_message_handler."
+            with patch(module + "mouse") as mouse, patch(module + "time.sleep"):
+                result = handler._quote_message("你好呀")
+                clicks = [call.args for call in mouse.click.call_args_list]
+            return result, clicks, len(menus), len(closed)
+
+        self.assertEqual(quote([(1, 9), (1, 9)]), (True, [(1, 9)], 1, 0))
+        self.assertEqual(quote([(1, 9), (1, 5), (1, 5), (1, 5)]), (True, [(1, 9), (1, 5)], 1, 1))
+        # Never settles: no quote at all rather than somebody else's message.
+        self.assertEqual(quote([(1, y) for y in range(20, 0, -1)])[2:], (0, 3))
+        self.assertFalse(quote([None])[0])
 
     def test_find_bubble_returns_none_when_nothing_matches(self):
         handler = object.__new__(SendTextMessageHandler)

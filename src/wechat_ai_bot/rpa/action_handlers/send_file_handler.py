@@ -5,6 +5,7 @@ from pathlib import Path
 
 import wechat_ai_bot.utils.mouse as pyautogui
 from wechat_ai_bot.rpa.accessibility import label_sources
+from wechat_ai_bot.rpa.editor import enabled_send_button
 from wechat_ai_bot.rpa.action_handlers.base_handler import (
     BaseActionHandler,
     RPAAction,
@@ -98,9 +99,16 @@ class SendFileHandler(BaseActionHandler):
             if not copied:
                 self.logger.error("Failed to copy %d file(s) to clipboard", len(paths))
                 return False
-            time.sleep(self.controller.window_manager.action_delay)
+            time.sleep(0.1)
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(max(1.0, 0.05 * len(paths), self.controller.window_manager.action_delay))
+            if len(paths) == 1:
+                # The editor was empty, so the button turns green when the file is in it.
+                for _ in range(10):
+                    time.sleep(0.1)
+                    if enabled_send_button(self.window_manager):
+                        break
+            else:
+                time.sleep(max(1.0, 0.05 * len(paths), self.controller.window_manager.action_delay))
             if action.merge_display and len(paths) >= MIN_MERGED_IMAGES:
                 # Not an error: the images still go out, only not as one set.
                 action.execution_result["merged"] = self._tick_merge() or self._tick_merge_again(len(paths))

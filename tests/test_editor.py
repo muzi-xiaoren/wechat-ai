@@ -44,6 +44,7 @@ def test_file_handler_clears_draft_and_only_proceeds_after_paste(focused, pasted
     monkeypatch.setattr("wechat_ai_bot.rpa.action_handlers.send_file_handler.time.sleep", lambda _: None)
     copy = Mock(return_value=pasted)
     monkeypatch.setattr("wechat_ai_bot.rpa.action_handlers.send_file_handler.copy_file_to_clipboard", copy)
+    monkeypatch.setattr("wechat_ai_bot.rpa.action_handlers.send_file_handler.enabled_send_button", Mock(side_effect=[None, [1, 1, 40, 20]]))
     hotkey = Mock()
     monkeypatch.setattr("wechat_ai_bot.rpa.action_handlers.send_file_handler.pyautogui.hotkey", hotkey)
     assert SendFileHandler(controller).execute(SendFileAction(target="Room", file_path=str(file))) is (focused and pasted)

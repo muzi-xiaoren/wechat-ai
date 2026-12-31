@@ -61,9 +61,9 @@ class MessageSender:
                 return False
             if clear_input_box:
                 pyautogui.hotkey("ctrl", "a")
-                time.sleep(0.3)
+                time.sleep(0.1)
                 pyautogui.press("delete")
-                time.sleep(0.3)
+                time.sleep(0.1)
             # With a quote reference the editor copy returns only the typed
             # text, so a pre-paste draft read would capture the quote bar and
             # make the comparison impossible.
@@ -74,13 +74,22 @@ class MessageSender:
             if not set_clipboard_text(message):
                 return False
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.3)
-            actual = self._read_input_text()
             expected = prefix + message
-            if expect_text_only:
-                matched = actual is not None and actual.replace("\r\n", "\n").strip() == message.strip()
-            else:
-                matched = actual is not None and actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+
+            def matches():
+                actual = self._read_input_text()
+                if actual is None:
+                    return False
+                if expect_text_only:
+                    return actual.replace("\r\n", "\n").strip() == message.strip()
+                return actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+
+            # Usually there at once; a long text may take a moment to appear.
+            for pause in (0.1, 0.3, 0.6):
+                time.sleep(pause)
+                matched = matches()
+                if matched:
+                    break
             if not matched:
                 self.logger.warning("Editor did not contain the intended text; send aborted")
                 self.clear_input_box()
@@ -163,12 +172,17 @@ class MessageSender:
             if not set_clipboard_text(mention_name):
                 return False
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.5)
+            time.sleep(0.3)
             if not self._click_mention_candidate(mention_name, region, before):
-                self.logger.warning("未找到唯一且精确匹配的 @ 候选: %s", mention_name)
-                return False
-            time.sleep(0.5)
-            selected = self._input_contains_mention(mention_name)
+                time.sleep(0.4)  # the list may still be filling
+                if not self._click_mention_candidate(mention_name, region, before):
+                    self.logger.warning("未找到唯一且精确匹配的 @ 候选: %s", mention_name)
+                    return False
+            for pause in (0.15, 0.4):
+                time.sleep(pause)
+                selected = self._input_contains_mention(mention_name)
+                if selected:
+                    break
             if not selected:
                 self.logger.warning("选中的 @ 与目标不符或无法确认: %s", mention_name)
             return selected
@@ -192,8 +206,12 @@ class MessageSender:
         pyautogui.hotkey("ctrl", "a")
         try:
             pyautogui.hotkey("ctrl", "c")
-            time.sleep(0.3)
-            return get_clipboard_text()
+            for _ in range(8):
+                time.sleep(0.05)
+                text = get_clipboard_text()
+                if text:
+                    break
+            return text
         finally:
             pyautogui.press("Right")
 
@@ -239,7 +257,7 @@ class MessageSender:
         )
         if screenshot is None or screenshot.size != before.size:
             return None
-        for results in label_sources(self.window_manager, ocr_processor, screenshot, region):
+        for results in self._mention_labels(ocr_processor, screenshot, region):
             candidates = self._mention_candidates(
                 mention_name, results, region_width=region[2], region_height=region[3],
             )
@@ -277,6 +295,14 @@ class MessageSender:
         if len(candidates) != 1:
             return None
         return candidates[0]
+
+    def _mention_labels(self, ocr_processor, screenshot, region):
+        """The popup alone first: chat messages keep moving behind it in a busy group."""
+        reader = getattr(self.window_manager, "accessibility", None)
+        popup = reader.labels(region, popup=True) if reader is not None else []
+        if popup:
+            yield popup
+        yield from label_sources(self.window_manager, ocr_processor, screenshot, region)
 
     @staticmethod
     def _candidate_changed(before: Any, after: Any, bbox: List[int]) -> bool:
@@ -338,7 +364,7 @@ class MessageSender:
         if not self.window_manager.activate_input_box():
             return False
         pyautogui.hotkey("ctrl", "a")
-        time.sleep(0.3)
+        time.sleep(0.1)
         pyautogui.press("backspace")
-        time.sleep(0.3)
+        time.sleep(0.1)
         return True
