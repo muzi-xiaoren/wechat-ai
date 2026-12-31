@@ -1011,8 +1011,12 @@ class XFCEWindowManager:
             sidebar = 60
         if session_right <= sidebar + 180:
             session_right = min(w - 300, sidebar + 265)
+        # The screenshot can mistake something inside the chat for its left edge.
+        messages = self._message_list(self.accessibility.labels(self._whole_window()))
+        if messages:
+            session_right = messages[0]
 
-        title_bottom = self._find_full_width_horizontal_boundary(
+        title_bottom = messages[1] if messages else self._find_full_width_horizontal_boundary(
             screenshot,
             52,
             82,
@@ -1034,7 +1038,7 @@ class XFCEWindowManager:
             self.logger.warning("WeChat title boundary is not ready")
             return False
 
-        input_top = self._find_full_width_horizontal_boundary(
+        input_top = messages[3] if messages else self._find_full_width_horizontal_boundary(
             screenshot,
             max(title_bottom + 200, h - 360),
             h - 80,
@@ -1220,16 +1224,29 @@ class XFCEWindowManager:
 
     def shown_chat(self) -> Optional[str]:
         """Title of the open chat from WeChat's controls. "" without one, None when unreadable."""
-        height = int(self.MSG_TOP_Y) - 30
-        width = int(self.size_config.width) - int(self.MSG_TOP_X) - 120
-        if height <= 0 or width <= 0:
-            return None
-        rows = self.accessibility.read([int(self.MSG_TOP_X), 30, width, height])
+        rows = self.accessibility.read(self._whole_window())
         if rows is None:
             return None
-        # A control that begins at the very edge spans the chat area; the title is indented.
-        rows = [row for row in rows if row["pixel_bbox"][0] > 0]
-        return min(rows, key=lambda row: row["pixel_bbox"][0])["label"] if rows else ""
+        messages = self._message_list(rows)
+        if messages is None:
+            return ""
+        # The title is indented a little from the left edge of the messages below it.
+        titles = [row for row in rows
+                  if messages[0] < row["pixel_bbox"][0] <= messages[0] + 60
+                  and 30 <= (row["pixel_bbox"][1] + row["pixel_bbox"][3]) / 2 < messages[1]]
+        return min(titles, key=lambda row: row["pixel_bbox"][0])["label"] if titles else ""
+
+    def _whole_window(self) -> list:
+        return [0, 0, int(self.size_config.width), int(self.size_config.height)]
+
+    @staticmethod
+    def _message_list(rows) -> Optional[list]:
+        """Box of the message area of the open chat."""
+        for row in rows or []:
+            x1, y1, x2, y2 = row["pixel_bbox"]
+            if row["label"] == "消息" and x1 >= 200 and 52 <= y1 <= 82 and x2 - x1 >= 300 and y2 - y1 >= 300:
+                return row["pixel_bbox"]
+        return None
 
     def _wait_for(self, check, seconds: float = 3.0):
         deadline = time.monotonic() + seconds
@@ -1241,8 +1258,7 @@ class XFCEWindowManager:
 
     def _chat_result(self, target: str) -> Optional[list]:
         """Screen box of the only search result that is exactly this chat."""
-        rows = self.accessibility.labels(
-            [0, 0, int(self.size_config.width), int(self.size_config.height)], popup=True)
+        rows = self.accessibility.labels(self._whole_window(), popup=True)
         group, boxes = "", []
         for row in sorted(rows, key=lambda row: row["pixel_bbox"][1]):
             text = row["label"].split("\n")[0].strip()
@@ -1285,7 +1301,7 @@ class XFCEWindowManager:
         box = self._wait_for(lambda: self._chat_result(target))
         if box is None:
             self.logger.warning("Search has no single exact chat; nothing was opened")
-            if self.accessibility.labels([0, 0, int(self.size_config.width), int(self.size_config.height)], popup=True):
+            if self.accessibility.labels(self._whole_window(), popup=True):
                 _xdotool("key", "Escape")  # closes the results; without them it would hide WeChat
             return False
         pyautogui.click(int((box[0] + box[2]) / 2), int((box[1] + box[3]) / 2))
