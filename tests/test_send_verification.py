@@ -172,6 +172,16 @@ def test_media_requires_matching_content_hash(db, tmp_path, kind, matching):
             verifier.verify(action)
 
 
+def test_large_gif_sent_as_a_file_is_recognised(db, tmp_path):
+    path = tmp_path / "large.gif"
+    path.write_bytes(b"synthetic animation")
+    digest = hashlib.md5(path.read_bytes()).hexdigest()
+    verifier, action = prepared(db, SendFileAction(file_path=str(path), target="Alice"))
+    text = f"<msg><appmsg><type>8</type><appattach><emoticonmd5>{digest}</emoticonmd5></appattach></appmsg></msg>"
+    db.get_messages_by_username.return_value = [row(kind=MessageType.GifFile, text=text)]
+    assert verifier.verify(action)["verified"]
+
+
 @pytest.mark.parametrize("kind", [MessageType.File, MessageType.FileWait])
 @pytest.mark.parametrize("tag", ["md5", "filemd5"])
 @pytest.mark.parametrize("wrapped", [True, False])

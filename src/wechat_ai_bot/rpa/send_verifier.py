@@ -203,7 +203,7 @@ class SendVerifier:
     def _file_hashes(self, row):
         """Content hashes WeChat recorded for a sent image, video, sticker or file."""
         kinds = {MessageType.Image: "img", MessageType.Video: "videomsg", MessageType.Emoji: "emoji"}
-        if row[2] not in (*kinds, MessageType.File, MessageType.FileWait):
+        if row[2] not in (*kinds, MessageType.File, MessageType.FileWait, MessageType.GifFile):
             return set()
         text = chat_message_text(
             row[12], row[15], chat_username=self.username, sender_username=self.sender,
@@ -219,7 +219,7 @@ class SendVerifier:
             hashes = [
                 node.text or ""
                 for attach in root.iter("appattach")
-                for tag in ("md5", "filemd5")
+                for tag in ("md5", "filemd5", "emoticonmd5")
                 for node in attach.iter(tag)
             ]
             if not any(value.strip() for value in hashes):
