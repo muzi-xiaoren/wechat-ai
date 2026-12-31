@@ -74,3 +74,13 @@ def test_only_a_member_count_may_differ():
     same = XFCEWindowManager._same_chat
     assert same("群 (3)", "群") and same("群(3)", "群(3)")
     assert not same("群2", "群") and not same("", "群")
+
+
+def test_a_control_across_the_whole_header_is_not_the_title(monkeypatch):
+    screen = Screen(monkeypatch)
+    screen.manager.accessibility.read.side_effect = lambda region: [
+        {"label": "3 条新消息", "pixel_bbox": [0, 0, 587, 51]},
+        {"label": "好友群(3)", "pixel_bbox": [16, 16, 552, 37]},
+        {"label": "(3)", "pixel_bbox": [102, 16, 120, 37]}]
+    assert screen.manager.switch_session("好友群")
+    assert screen.keys == screen.clicks == []

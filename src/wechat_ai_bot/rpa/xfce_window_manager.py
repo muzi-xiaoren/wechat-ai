@@ -1227,6 +1227,8 @@ class XFCEWindowManager:
         rows = self.accessibility.read([int(self.MSG_TOP_X), 30, width, height])
         if rows is None:
             return None
+        # A control that begins at the very edge spans the chat area; the title is indented.
+        rows = [row for row in rows if row["pixel_bbox"][0] > 0]
         return min(rows, key=lambda row: row["pixel_bbox"][0])["label"] if rows else ""
 
     def _wait_for(self, check, seconds: float = 3.0):
