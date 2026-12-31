@@ -65,10 +65,12 @@ class SendVerifier:
             raise SendVerificationError("Cannot identify the sending account; send was not attempted")
         self.username = self._resolve_target(action)
         self.file_md5s = []
+        self.file_sizes = {}
         if action.action_type == RPAActionType.SEND_FILE:
             for item in action.paths:
                 with Path(item).expanduser().open("rb") as stream:
                     self.file_md5s.append(hashlib.file_digest(stream, "md5").hexdigest())
+                    self.file_sizes[self.file_md5s[-1]] = stream.seek(0, 2)
         # Many files take longer to upload, and other people may write in between.
         extra = max(0, len(self.file_md5s) - 1)
         self.extra_wait = 3.0 * extra
@@ -139,6 +141,8 @@ class SendVerifier:
             if action.action_type == RPAActionType.SEND_FILE:
                 found = next((item for item in waiting if item in self._file_hashes(row)), None)
                 if found is None:
+                    found = self._reencoded_video(row, waiting)
+                if found is None:
                     continue
                 waiting.remove(found)
             elif not self._matches(action, row):
@@ -199,6 +203,21 @@ class SendVerifier:
                 text = text[match.end():]
             return text.replace("\r\n", "\n") == action.content.replace("\r\n", "\n")
         return False
+
+    def _reencoded_video(self, row, waiting):
+        """WeChat re-encodes some videos (HEVC for example), so neither hash is ours. It still records the size of
+        the original as rawlength, less a few hundred bytes of metadata that it drops before sending."""
+        if row[2] != MessageType.Video:
+            return None
+        text = chat_message_text(
+            row[12], row[15], chat_username=self.username, sender_username=self.sender,
+        )
+        try:
+            sizes = [int(node.get("rawlength") or 0) for node in ElementTree.fromstring(text).iter("videomsg")]
+        except (ElementTree.ParseError, ValueError):
+            return None
+        fits = [item for item in waiting if any(0 <= self.file_sizes[item] - size <= 1024 for size in sizes if size)]
+        return fits[0] if len(fits) == 1 else None
 
     def _file_hashes(self, row):
         """Content hashes WeChat recorded for a sent image, video, sticker or file."""

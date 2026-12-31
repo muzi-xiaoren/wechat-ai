@@ -361,3 +361,20 @@ def test_startup_navigation_cannot_overlap_action_handler(db, monkeypatch):
             initializer.join(2)
     assert not worker.is_alive()
     assert startup.is_set()
+
+
+@pytest.mark.parametrize("cut, kind, known", [
+    (150, MessageType.Video, True), (0, MessageType.Video, True), (5000, MessageType.Video, False),
+    (-10, MessageType.Video, False), (150, MessageType.File, False),
+])
+def test_reencoded_video_is_recognised_by_its_original_size(db, tmp_path, cut, kind, known):
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"x" * 20000)
+    verifier, action = prepared(db, SendFileAction(file_path=str(path), target="Alice"))
+    text = f'<msg><videomsg md5="other" rawmd5="other" length="23456" rawlength="{20000 - cut}"/></msg>'
+    db.get_messages_by_username.return_value = [row(kind=kind, text=text)]
+    if known:
+        assert verifier.verify(action)["verified"]
+    else:
+        with pytest.raises(SendVerificationError):
+            verifier.verify(action)

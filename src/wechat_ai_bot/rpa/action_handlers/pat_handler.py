@@ -34,30 +34,35 @@ class PatHandler(WindowOperationsMixin, BaseActionHandler):
                 return False
             if not self.window_manager.switch_session(action.target):
                 return False
-            region = self.window_manager.get_message_region()
-            if not region:
-                return False
-            screenshot = self.image_processor.take_screenshot(
-                region=region,
-                save_path="/config/runtime_images/pat_message_region.png",
-            )
-            if screenshot is None:
-                return False
-            avatar = self._find_avatar_for_pat(screenshot, action)
-            if not avatar:
-                self.logger.warning("No visible avatar found for pat action")
-                return False
-            bbox = avatar.get("pixel_bbox")
-            click_x, click_y = self._avatar_safe_click_point(bbox)
-            screen_x = click_x + region[0]
-            screen_y = click_y + region[1]
-            self.logger.info("Pat right-click avatar at %s,%s bbox=%s", screen_x, screen_y, bbox)
-            human_like_mouse_move(screen_x, screen_y)
-            pyautogui.click(screen_x, screen_y, button="right")
-            time.sleep(self.controller.window_manager.action_delay)
-            return self.find_and_click_menu_item("拍一拍")
+            # A new message can move the avatar between the screenshot and the click. Then no menu
+            # opens and nothing was sent, so look again once.
+            return self._pat_once(action) or self._pat_once(action)
         finally:
             self._cleanup()
+
+    def _pat_once(self, action: PatAction) -> bool:
+        region = self.window_manager.get_message_region()
+        if not region:
+            return False
+        screenshot = self.image_processor.take_screenshot(
+            region=region,
+            save_path="/config/runtime_images/pat_message_region.png",
+        )
+        if screenshot is None:
+            return False
+        avatar = self._find_avatar_for_pat(screenshot, action)
+        if not avatar:
+            self.logger.warning("No visible avatar found for pat action")
+            return False
+        bbox = avatar.get("pixel_bbox")
+        click_x, click_y = self._avatar_safe_click_point(bbox)
+        screen_x = click_x + region[0]
+        screen_y = click_y + region[1]
+        self.logger.info("Pat right-click avatar at %s,%s bbox=%s", screen_x, screen_y, bbox)
+        human_like_mouse_move(screen_x, screen_y)
+        pyautogui.click(screen_x, screen_y, button="right")
+        time.sleep(self.controller.window_manager.action_delay)
+        return self.find_and_click_menu_item("拍一拍")
 
     def _avatar_safe_click_point(self, bbox) -> tuple[int, int]:
         x1, y1, x2, y2 = [int(v) for v in bbox]

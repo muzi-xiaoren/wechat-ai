@@ -111,6 +111,16 @@ class PatHandlerTest(unittest.TestCase):
         move.assert_called_once_with(305, 294)
         click.assert_called_once_with(305, 294, button="right")
 
+    def test_looks_again_once_when_no_menu_opens(self):
+        for answers, done in (([False, True], True), ([False, False, True], False)):
+            handler = PatHandler.__new__(PatHandler)
+            handler.window_manager = types.SimpleNamespace(switch_session=lambda _target: True)
+            handler._cleanup = lambda: None
+            tries = list(answers)
+            handler._pat_once = lambda _action: tries.pop(0)
+            self.assertEqual(handler.execute(types.SimpleNamespace(target="Room")), done)
+            self.assertEqual(len(tries), len(answers) - 2)
+
     def test_find_name_candidates_falls_back_to_raw_ocr_for_single_character(self):
         handler = PatHandler.__new__(PatHandler)
 
