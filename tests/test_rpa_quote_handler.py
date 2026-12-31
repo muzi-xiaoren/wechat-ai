@@ -58,6 +58,22 @@ class QuoteTargetTests(unittest.TestCase):
         )
         self.assertEqual(box, [68, 267, 347, 303])
 
+    def test_newest_row_of_the_message_list_is_used(self):
+        def row(label, top, height=80, left=0, width=704):
+            return {"label": label, "pixel_bbox": [left, top, left + width, top + height]}
+
+        handler = object.__new__(SendTextMessageHandler)
+        rows = [row("消息", 0, 1598), row("你好呀", 58), row("@Nemu\u2005你好呀", 200),
+                row("好的\n引用 某人 的消息 : 你好呀", 300, 107), row("你好呀吗", 420), row("你好呀", 520, left=20, width=90)]
+        handler.window_manager = SimpleNamespace(accessibility=SimpleNamespace(labels=lambda region: rows))
+        region = (301, 81, 704, 1598)
+        self.assertEqual(handler._find_quote_row(region, "你好呀"), (377, 81 + 58 + 46))
+        self.assertEqual(handler._find_quote_row(region, "@Nemu\u2005你好呀"), (377, 81 + 200 + 46))
+        self.assertEqual(handler._find_quote_row(region, "好的"), (377, 81 + 300 + 46))
+        self.assertIsNone(handler._find_quote_row(region, "没有这句"))
+        handler.window_manager = SimpleNamespace()
+        self.assertIsNone(handler._find_quote_row(region, "你好呀"))
+
     def test_find_bubble_returns_none_when_nothing_matches(self):
         handler = object.__new__(SendTextMessageHandler)
         handler.logger = logging.getLogger("test")

@@ -120,13 +120,38 @@ class SendTextMessageHandler(BaseActionHandler):
             return False
         # Leftover draft text would end up combined with the quoted reply.
         self.controller.message_sender.clear_input_box()
+        point = self._find_quote_row(region, text)
+        if point is not None and self._quote_at(*point):
+            return True
         box = self._find_quote_bubble(region, text)
         if box is None:
             self.logger.info("Quote target is not visible; sending without a quote")
             return False
         left, top = region[0], region[1]
-        center_x = left + int((box[0] + box[2]) / 2)
-        center_y = top + int((box[1] + box[3]) / 2)
+        return self._quote_at(left + int((box[0] + box[2]) / 2), top + int((box[1] + box[3]) / 2))
+
+    def _find_quote_row(self, region, text):
+        """Where to right-click the newest incoming message with this text, from WeChat's message list.
+
+        A row spans the whole chat width, so the point is the start of an incoming
+        bubble. On an outgoing row nothing is there, no menu opens, and the
+        screenshot is used instead.
+        """
+        reader = getattr(self.window_manager, "accessibility", None)
+        probes = _quote_probes(text)
+        if reader is None or not probes:
+            return None
+        for row in sorted(reader.labels(region), key=lambda item: -item["pixel_bbox"][1]):
+            x1, y1, x2, y2 = row["pixel_bbox"]
+            # A quoting message shows the quoted text on its following lines.
+            shown = _comparable(str(row["label"]).split("\n引用 ")[0])
+            if x1 > 2 or x2 - x1 < region[2] - 4 or y2 - y1 < 40:
+                continue
+            if any(shown[:QUOTE_TARGET_MAX_CHARS] == probe for probe in probes):
+                return region[0] + 76, region[1] + y1 + min(46, int((y2 - y1) * 0.58))
+        return None
+
+    def _quote_at(self, center_x: int, center_y: int) -> bool:
         mouse.moveTo(center_x, center_y)
         mouse.click(center_x, center_y, button="right")
         time.sleep(0.4)
