@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import wechat_ai_bot.utils.mouse as pyautogui
+from wechat_ai_bot.rpa.accessibility import label_sources
 from wechat_ai_bot.rpa.action_handlers.base_handler import (
     BaseActionHandler,
     RPAAction,
@@ -51,9 +52,13 @@ class SendFileHandler(BaseActionHandler):
         height = geometry["y"] + geometry["height"] - top
         if height <= 0:
             return False
-        shot = self.image_processor.take_screenshot(region=[region[0], top, region[2], height])
-        items = self.ocr_processor.process_image(image=shot) if shot is not None else []
-        for item in items:
+        strip = [region[0], top, region[2], height]
+        shot = self.image_processor.take_screenshot(region=strip)
+        if shot is None:
+            return False
+        # A generator: the screenshot is only read when the controls do not have the box.
+        for item in (item for items in label_sources(
+                self.window_manager, self.ocr_processor, shot, strip) for item in items):
             label = re.sub(r"[^\u4e00-\u9fff]", "", str(item.get("label", "")))
             box = item.get("pixel_bbox")
             # OCR may read the checkbox itself as one more character.
@@ -62,7 +67,7 @@ class SendFileHandler(BaseActionHandler):
                 pyautogui.click(region[0] + int((x1 + x2) / 2), top + int((y1 + y2) / 2))
                 time.sleep(max(0.3, self.controller.window_manager.action_delay))
                 return True
-        self.logger.warning("Merge checkbox not found among %d OCR labels", len(items))
+        self.logger.warning("Merge checkbox not found")
         return False
 
     def _tick_merge_again(self, count: int) -> bool:
